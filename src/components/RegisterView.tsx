@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Plus, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PaymentQrPanel } from './PaymentQrPanel';
-import type { CampusEvent } from '../lib/defaultEvents';
+import { FREE_FIRE_EVENT_SLUG, type CampusEvent } from '../lib/defaultEvents';
 import { compressScreenshot } from '../lib/imageCompression';
 import { getEventBannerUrl } from '../lib/eventArtwork';
 import { DigitHint } from './DigitHint';
@@ -25,7 +25,7 @@ interface RegisterViewProps {
   events: CampusEvent[];
   event: CampusEvent;
   onNavigate: (next: AppRoute) => void;
-  onRefreshEvents: () => void;
+  onRefreshEvents: () => Promise<CampusEvent[] | null>;
 }
 
 const DEFAULT_ROSTER: PlayerInput[] = [
@@ -145,6 +145,7 @@ export function RegisterView({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [availability, setAvailability] = useState<'checking' | 'ready' | 'unavailable'>('checking');
   const [receipt, setReceipt] = useState<{
     teamCode: string;
     totalFee: number;
@@ -166,6 +167,7 @@ export function RegisterView({
     setReceipt(null);
     setFieldErrors({});
     setSubmitError('');
+    setAvailability('checking');
   }
 
   const activeMembers = useMemo(
@@ -211,6 +213,8 @@ export function RegisterView({
   }, [event, feeSummary.totalFee, teamName]);
 
   const paymentReady = Boolean(event?.qrImageUrl || event?.upiVpa);
+  const hasHardCapacity = event.slug === FREE_FIRE_EVENT_SLUG;
+  const registrationFull = Boolean(event.registrationFull);
   const phoneState = phoneStatus(iglPhone);
   const utrState = utrStatus(utrNumber);
 
@@ -251,15 +255,26 @@ export function RegisterView({
     setFieldErrors({}); setSubmitError('');
   }
 
-  // While waiting on the payment step for details to be published, re-check quietly so the
-  // QR appears without a page refresh (which would wipe the filled-in form).
+  // Check Free Fire availability before showing payment instructions, including restored drafts.
+  // Keep checking while the payment step is open or waiting for payment details.
   useEffect(() => {
-    if (step !== 3 || paymentReady) return;
+    if (step !== 3 || (!hasHardCapacity && paymentReady)) return;
+    let active = true;
+    const refresh = async () => {
+      const updated = await onRefreshEvents();
+      if (active && hasHardCapacity) {
+        setAvailability(updated?.some((item) => item.slug === event.slug) ? 'ready' : 'unavailable');
+      }
+    };
+    if (hasHardCapacity) void refresh();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') onRefreshEvents();
+      if (document.visibilityState === 'visible') void refresh();
     }, 20000);
-    return () => window.clearInterval(timer);
-  }, [step, paymentReady, onRefreshEvents]);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [step, event.slug, hasHardCapacity, paymentReady, onRefreshEvents]);
 
   function updateMember(role: SlotRole, patch: Partial<PlayerInput>) {
     setMembers((prev) =>
@@ -301,8 +316,6 @@ export function RegisterView({
     });
 
     const step1Errors: Record<string, string> = {};
-    // The server rejects closed events at final submission; say so before the roster is filled in.
-    if (!event.isOpen) step1Errors.event = 'Registrations for this event are currently closed.';
     for (const key of ['teamName', 'collegeName', 'member_IGL_fullName', 'iglPhone', 'iglEmail']) {
       if (check.errors[key]) step1Errors[key] = check.errors[key];
     }
@@ -327,6 +340,7 @@ export function RegisterView({
     });
     setFieldErrors(check.errors);
     if (check.valid) {
+      setAvailability('checking');
       setStep(3);
     }
   }
@@ -346,6 +360,7 @@ export function RegisterView({
 
   async function handleSubmitRegistration(e: React.FormEvent) {
     e.preventDefault();
+    if (!event.isOpen || registrationFull || (hasHardCapacity && availability !== 'ready')) return;
     setSubmitError('');
 
     if (!isStrict12DigitUtr(utrNumber)) {
@@ -385,6 +400,7 @@ export function RegisterView({
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json) {
+        if (res.status === 409) void onRefreshEvents();
         throw new Error(json?.error || 'Registration service is unavailable right now. Please try again shortly.');
       }
 
@@ -406,7 +422,24 @@ export function RegisterView({
     }
   }
 
-  if (!event) return null;
+  if (step !== 4 && (!event.isOpen || registrationFull)) {
+    return (
+      <main className="registration-page min-h-screen text-neutral-100">
+        <div className="mx-auto max-w-3xl px-4 py-12">
+          <section className="registration-panel">
+            <h1 className="font-display text-2xl font-bold">{eventLabel(event)}</h1>
+            <p className="mt-2 text-neutral-300">
+              {registrationFull ? 'All Free Fire squad slots are full. Registration is closed.' : 'Registrations for this event are currently closed.'}
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button type="button" className="arena-button primary" onClick={() => onNavigate({ page: 'home' })}>View tournaments</button>
+              <button type="button" className="arena-button secondary" onClick={() => onNavigate({ page: 'track' })}>Track registration</button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="registration-page min-h-screen text-neutral-100">
@@ -498,14 +531,11 @@ export function RegisterView({
                       className="mt-1.5 w-full rounded-md border border-white/15 bg-[#110D0C] px-3.5 py-2.5 text-sm text-white focus:border-[#D41B14] focus:outline-none"
                     >
                       {events.map((item) => (
-                        <option key={item.id} value={item.slug}>
-                          {eventLabel(item)}
+                        <option key={item.id} value={item.slug} disabled={!item.isOpen || item.registrationFull}>
+                          {eventLabel(item)}{item.registrationFull ? ' · Slots full' : ''}
                         </option>
                       ))}
                     </select>
-                    {fieldErrors.event && (
-                      <p className="mt-1 text-xs text-red-400">{fieldErrors.event}</p>
-                    )}
                   </div>
 
                   <div>
@@ -755,7 +785,15 @@ export function RegisterView({
             )}
 
             {/* Step 3: Official College UPI QR + Proof Upload */}
-            {step === 3 && (
+            {step === 3 && hasHardCapacity && availability !== 'ready' && (
+              <section className="registration-panel">
+                <h2 ref={stepHeading} tabIndex={-1}>Payment</h2>
+                <p role="status" className="mt-2 text-sm text-neutral-300">
+                  {availability === 'checking' ? 'Checking Free Fire squad availability…' : 'Unable to check Free Fire squad availability. Trying again shortly.'}
+                </p>
+              </section>
+            )}
+            {step === 3 && (!hasHardCapacity || availability === 'ready') && (
               <form
                 onSubmit={handleSubmitRegistration}
                 className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"

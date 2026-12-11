@@ -134,11 +134,11 @@ export function EventDetailView({ event, allEvents, onNavigate }: EventDetailVie
 
             <button
               type="button"
-              disabled={!event.isOpen}
+              disabled={!event.isOpen || event.registrationFull}
               onClick={() => onNavigate({ page: 'register', slug: event.slug })}
               className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#D41B14] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#B41510] disabled:opacity-50"
             >
-              {event.isOpen ? 'Register Squad Now' : 'Registrations Closed'}
+              {event.registrationFull ? 'All Squad Slots Full' : event.isOpen ? 'Register Squad Now' : 'Registrations Closed'}
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>

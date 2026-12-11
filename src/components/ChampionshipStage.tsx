@@ -56,7 +56,10 @@ export function ChampionshipStage({ events, loading, onNavigate }: { events: Cam
             <p className="game-roster">4 players + optional substitute</p>
             <div className="game-actions">
               <button className="arena-button secondary" onClick={() => onNavigate({ page: 'event', slug: event.slug })}>View rulebook</button>
-              <button className="arena-button primary" disabled={!event.isOpen || loading} onClick={() => onNavigate({ page: 'register', slug: event.slug })}>{!event.isOpen ? 'Closed' : loading ? 'Loading…' : 'Register squad'}<ArrowRight aria-hidden="true" /></button>
+              <button className="arena-button primary" disabled={!event.isOpen || event.registrationFull || loading} onClick={() => onNavigate({ page: 'register', slug: event.slug })}>
+                {event.registrationFull ? 'Slots full' : !event.isOpen ? 'Closed' : loading ? 'Loading…' : 'Register squad'}
+                <ArrowRight aria-hidden="true" />
+              </button>
             </div>
           </div>
         </article>)}

@@ -67,22 +67,28 @@ export default function App() {
 
   const refreshEvents = useCallback(async () => {
     try {
-      const res = await fetch('/api/events', { cache: 'no-cache' });
+      const res = await fetch('/api/events', { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json.events) && json.events.length > 0) {
           setEvents(json.events);
+          return json.events as CampusEvent[];
         }
       }
     } catch {
-      // Keep authoritative defaults if offline
+      // Keep the current event information if offline.
     } finally {
       setLoadingEvents(false);
     }
+    return null;
   }, []);
 
+  const eventRouteSlug = route.page === 'event' || route.page === 'register' ? route.slug : null;
   useEffect(() => {
-    refreshEvents();
+    void refreshEvents();
+  }, [eventRouteSlug, refreshEvents]);
+
+  useEffect(() => {
     const onPopState = () => startTransition(() => setRoute(parseLocationRoute()));
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);

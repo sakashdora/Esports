@@ -55,9 +55,11 @@ export interface CampusEvent {
   registrationDeadline: string;
   venueLabel: string;
   isOpen: boolean;
+  registrationFull?: boolean;
   rulesJson: EventRulesConfig;
 }
 
+export const FREE_FIRE_EVENT_SLUG = 'kurukshetra-free-fire';
 export const EVENT_ENTRY_ISO = '2026-12-13T09:30:00+05:30';
 export const EVENT_DATE_LABEL = '13 December 2026 · Entry 9:30 AM IST';
 
@@ -157,7 +159,7 @@ export const DEFAULT_EVENTS: CampusEvent[] = [
   },
   {
     id: 'evt-kurukshetra-free-fire',
-    slug: 'kurukshetra-free-fire',
+    slug: FREE_FIRE_EVENT_SLUG,
     title: 'Kurukshetra — Free Fire',
     subtitle: 'Battle Royale + Clash Squad 4v4 Playoffs',
     gameTitle: 'Free Fire',

@@ -1,5 +1,5 @@
 import { registrationEmailParams, scheduleConfirmation } from './notifications.js';
-import { ClientInputError, clientErrorMessage } from './errors.js';
+import { ClientInputError, RegistrationFullError, clientErrorMessage } from './errors.js';
 import { filterAdminRegistrations, type AdminFilters } from '../src/lib/adminFilters.js';
 import { exportAdminPdf, exportAdminWorkbook } from './adminExports.js';
 import 'dotenv/config';
@@ -32,11 +32,6 @@ import {
   verifyAdminToken,
 } from './store.js';
 import type { PlayerInput } from '../src/lib/tournamentRules.js';
-
-// Brief public caching absorbs repeat reads during traffic spikes.
-function setPublicCache(res: Response) {
-  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=2, must-revalidate');
-}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -120,7 +115,7 @@ export function createApiApp(): Express {
   app.get('/api/events', async (_req, res) => {
     try {
       const events = await listPublicEvents();
-      setPublicCache(res);
+      res.setHeader('Cache-Control', 'no-store');
       res.json({ events });
     } catch (err) {
       const message = 'Failed to load events';
@@ -132,7 +127,7 @@ export function createApiApp(): Express {
     try {
       const event = await getEventBySlug(req.params.slug);
       if (!event) return res.status(404).json({ error: 'Event not found.' });
-      setPublicCache(res);
+      res.setHeader('Cache-Control', 'no-store');
       return res.json({ event });
     } catch (err) {
       const message = 'Failed to load event';
@@ -196,7 +191,7 @@ export function createApiApp(): Express {
         });
       } catch (err) {
         const message = clientErrorMessage(err, 'Registration submission failed.');
-        return res.status(400).json({ error: message });
+        return res.status(err instanceof RegistrationFullError ? 409 : 400).json({ error: message });
       }
     }
   );

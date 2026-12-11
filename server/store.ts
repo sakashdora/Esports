@@ -1,10 +1,10 @@
-import { ClientInputError } from './errors.js';
+import { ClientInputError, RegistrationFullError } from './errors.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { CHECK_IN_PAGE_SIZE, confirmedSeat, isWaitlistSlot, type AttendanceEntry, type AttendanceMark, type CheckInSquad, type VolunteerAccount } from '../src/lib/checkIn.js';
-import { DEFAULT_EVENTS, EVENT_DATE_LABEL, type CampusEvent } from '../src/lib/defaultEvents.js';
+import { DEFAULT_EVENTS, EVENT_DATE_LABEL, FREE_FIRE_EVENT_SLUG, type CampusEvent } from '../src/lib/defaultEvents.js';
 import {
   assignFirstFreeTournamentSlot,
   calculateRegistrationFee,
@@ -405,10 +405,21 @@ async function seedEventsInSupabase(): Promise<void> {
   }
 }
 
+function countActiveRegistrations(sb: SupabaseClient, eventId: string) {
+  return sb.from('registrations').select('id', { count: 'exact', head: true })
+    .eq('event_id', eventId).neq('status', 'rejected');
+}
+
 export async function listPublicEvents(): Promise<CampusEvent[]> {
   const sb = getSupabaseServiceClient();
   if (!sb) {
-    return readLocalStore().events;
+    const store = readLocalStore();
+    return store.events.map((event) => event.slug === FREE_FIRE_EVENT_SLUG ? {
+      ...event,
+      registrationFull: store.registrations.filter(
+        (registration) => registration.eventId === event.id && registration.status !== 'rejected'
+      ).length >= event.maxTeams,
+    } : event);
   }
 
   // The seed check only matters on a brand-new database, so it runs alongside the reads
@@ -423,13 +434,22 @@ export async function listPublicEvents(): Promise<CampusEvent[]> {
     if (!retry.error) eventsData = retry.data;
   }
 
-  return (eventsData || []).map(mapSupabaseEvent);
+  const events = (eventsData || []).map(mapSupabaseEvent);
+  const freeFire = events.find((event) => event.slug === FREE_FIRE_EVENT_SLUG);
+  if (freeFire) {
+    const { count, error: countError } = await countActiveRegistrations(sb, freeFire.id);
+    if (countError || count === null) {
+      throw new ClientInputError('Unable to check Free Fire registration availability. Please try again.');
+    }
+    freeFire.registrationFull = count >= freeFire.maxTeams;
+  }
+  return events;
 }
 
 /** One-row event lookup for registration. */
 async function getEventForRegistration(slug: string): Promise<CampusEvent | null> {
   const sb = getSupabaseServiceClient();
-  if (!sb) return getEventBySlug(slug);
+  if (!sb) return readLocalStore().events.find((event) => event.slug === slug) ?? null;
   await ensureSeedEventsInSupabase();
   const { data, error } = await sb.from('events').select('*').eq('slug', slug).maybeSingle();
   if (error) throw new ClientInputError('Unable to complete the database request. Please try again.');
@@ -463,6 +483,7 @@ export async function createRegistrationWithProof(input: {
   if (!event.isOpen) {
     throw new ClientInputError('Registrations for this event are currently closed.');
   }
+  const hasHardCapacity = event.slug === FREE_FIRE_EVENT_SLUG;
   if (!event.qrImageUrl && !event.upiVpa) {
     throw new ClientInputError(
       'Payment details for this event are not published yet. Please try again later or contact the coordinators.'
@@ -523,6 +544,7 @@ export async function createRegistrationWithProof(input: {
       (r) => r.eventId === event.id && r.status !== 'rejected'
     );
     const isWaitlisted = activeEventRegs.length >= event.maxTeams;
+    if (hasHardCapacity && isWaitlisted) throw new RegistrationFullError();
 
     if (
       activeEventRegs.some((r) => r.teamName.toLowerCase() === cleanTeamName.toLowerCase())
@@ -655,11 +677,7 @@ export async function createRegistrationWithProof(input: {
   const characterIds = activeMembers.map((m) => m.characterId.trim());
   const [activeCountRes, dupUtrRes, dupHashRes, recentCodesRes, activeTeamsRes, dupMembersRes] =
     await Promise.all([
-      sb
-        .from('registrations')
-        .select('id', { count: 'exact', head: true })
-        .eq('event_id', event.id)
-        .neq('status', 'rejected'),
+      countActiveRegistrations(sb, event.id),
       sb
         .from('payment_proofs')
         .select('id')
@@ -697,6 +715,7 @@ export async function createRegistrationWithProof(input: {
   }
 
   const isWaitlisted = (activeCountRes.count || 0) >= event.maxTeams;
+  if (hasHardCapacity && isWaitlisted) throw new RegistrationFullError();
   const highestTeamNumber = highestTeamSequence((recentCodesRes.data || []).map((row) => row.team_code), prefix);
   if (dupUtrRes.data && dupUtrRes.data.length > 0) {
     throw new ClientInputError(`UTR / Reference "${normalizedUtr}" has already been submitted.`);
@@ -758,18 +777,23 @@ export async function createRegistrationWithProof(input: {
     return { row, err };
   };
 
-  // The screenshot upload and the registration row do not depend on each other.
-  const [uploadRes, regResult] = await Promise.all([
-    sb.storage.from('payment-proofs').upload(storagePath, input.fileBuffer, { contentType: mime, upsert: false }),
+  const uploadProof = () => sb.storage.from('payment-proofs')
+    .upload(storagePath, input.fileBuffer, { contentType: mime, upsert: false });
+  // Free Fire must claim a slot before uploading a screenshot.
+  const [regResult, parallelUpload] = await Promise.all([
     insertRegistration(),
+    hasHardCapacity ? null : uploadProof(),
   ]);
   const regRow = regResult.row;
   const regErr = regResult.err;
+  const uploadRes = parallelUpload ?? (regRow && !regErr ? await uploadProof() : null);
 
-  if (uploadRes.error || regErr || !regRow) {
+  if (uploadRes?.error || regErr || !regRow) {
     if (regRow) await sb.from('registrations').delete().eq('id', String(regRow.id));
-    if (!uploadRes.error) await sb.storage.from('payment-proofs').remove([storagePath]);
-    if (uploadRes.error) {
+    if (uploadRes && !uploadRes.error) await sb.storage.from('payment-proofs').remove([storagePath]);
+    if (regErr?.code === 'PFF01') throw new RegistrationFullError();
+    if (regErr?.code === 'PFF02') throw new ClientInputError('Registrations for this event are currently closed.');
+    if (uploadRes?.error) {
       console.error('Payment proof upload failed:', uploadRes.error.message);
       throw new ClientInputError('Unable to save payment screenshot. Please try again.');
     }

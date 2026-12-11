@@ -362,6 +362,57 @@ test('local registration, review, reupload, privacy and admin authorization', as
       const promoted = await approveArenaTeam(overflow);
       assert.equal(promoted.registration.slotNumber,'A1');
       assert.equal((await post('/api/registrations/check-in-pass',overflowPass)).status,200);
+
+      const freeFireSlug = 'kurukshetra-free-fire';
+      const freeFire = (await listPublicEvents()).find((event) => event.slug === freeFireSlug);
+      await updateEventConfig(freeFire.id,{maxTeams:2,upiVpa:'college@sbi'});
+      const freeFireAvailability = async () => {
+        const response = await fetch(base+'/api/events/'+freeFireSlug);
+        assert.equal(response.status,200);
+        assert.equal(response.headers.get('cache-control'),'no-store');
+        return (await response.json()).event;
+      };
+      const submitFreeFire = (suffix) => {
+        const form = new FormData();
+        form.set('payload',JSON.stringify({
+          ...input, eventSlug:freeFireSlug, teamName:'Free Fire Squad '+suffix,
+          members:squad('800'+suffix), utrNumber:'44012345678'+suffix, activeSkillConfirmed:true,
+        }));
+        form.set('screenshot',new Blob([png('2'+suffix)],{type:'image/png'}),'proof.png');
+        return fetch(base+'/api/registrations',{method:'POST',body:form});
+      };
+
+      const firstFreeFire = await submitFreeFire(1);
+      assert.equal(firstFreeFire.status,201);
+      const firstFreeFireId = (await firstFreeFire.json()).registration.id;
+      assert.equal((await freeFireAvailability()).registrationFull,false);
+
+      const finalSlotResponses = await Promise.all([submitFreeFire(2),submitFreeFire(3)]);
+      assert.deepEqual(finalSlotResponses.map((response) => response.status).sort(),[201,409]);
+      const accepted = await finalSlotResponses.find((response) => response.status === 201).json();
+      assert.equal(accepted.registration.status,'pending');
+      const denied = await finalSlotResponses.find((response) => response.status === 409).json();
+      assert.match(denied.error,/Free Fire squad slots are full/);
+      assert.equal((await freeFireAvailability()).registrationFull,true);
+
+      const stillFull = await submitFreeFire(4);
+      assert.equal(stillFull.status,409);
+      const modeUrl = '/api/admin/events/'+freeFire.id;
+      const patchMode = (isOpen, headers = adminHeaders) => post(modeUrl,{isOpen},headers,'PATCH');
+      assert.equal((await patchMode(false,jsonHeaders)).status,401);
+      assert.equal((await patchMode(false)).status,200);
+      await decideRegistrationPayment({registrationId:firstFreeFireId,decision:'reject',actorEmail:'admin@example.test',actorId:null});
+      const manuallyClosed = await freeFireAvailability();
+      assert.equal(manuallyClosed.registrationFull,false);
+      assert.equal(manuallyClosed.isOpen,false);
+      const blockedByManualClose = await submitFreeFire(4);
+      assert.equal(blockedByManualClose.status,400);
+      assert.match((await blockedByManualClose.json()).error,/currently closed/);
+      assert.equal((await patchMode(true)).status,200);
+      assert.equal((await submitFreeFire(4)).status,201);
+      const automaticallyClosed = await freeFireAvailability();
+      assert.equal(automaticallyClosed.isOpen,true);
+      assert.equal(automaticallyClosed.registrationFull,true);
     } finally { server.close(); }
   `], { cwd: fixture, encoding: 'utf8', env: { ...process.env, SUPABASE_URL: '', SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '', VERCEL: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '' } });
   assert.equal(result.status, 0, result.stderr + result.stdout);
