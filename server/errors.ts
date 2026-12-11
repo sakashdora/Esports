@@ -2,8 +2,8 @@
 export class ClientInputError extends Error {}
 
 export class RegistrationFullError extends ClientInputError {
-  constructor() {
-    super('All Free Fire squad slots are full. Registration is closed.');
+  constructor(gameTitle: string) {
+    super(`All ${gameTitle} squad slots are full. Registration is closed.`);
   }
 }
 

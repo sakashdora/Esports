@@ -59,14 +59,20 @@ export interface CampusEvent {
   rulesJson: EventRulesConfig;
 }
 
-export const FREE_FIRE_EVENT_SLUG = 'kurukshetra-free-fire';
+const BGMI_EVENT_SLUG = 'kalinga-warriors-bgmi';
+const FREE_FIRE_EVENT_SLUG = 'kurukshetra-free-fire';
+
+export function hasRegistrationCapacityLimit(slug: string): boolean {
+  return slug === BGMI_EVENT_SLUG || slug === FREE_FIRE_EVENT_SLUG;
+}
+
 export const EVENT_ENTRY_ISO = '2026-12-13T09:30:00+05:30';
 export const EVENT_DATE_LABEL = '13 December 2026 · Entry 9:30 AM IST';
 
 export const DEFAULT_EVENTS: CampusEvent[] = [
   {
     id: 'evt-kalinga-warriors-bgmi',
-    slug: 'kalinga-warriors-bgmi',
+    slug: BGMI_EVENT_SLUG,
     title: 'Kalinga Warriors (2026)',
     subtitle: 'Campus LAN Battle Royale Championship',
     gameTitle: 'BGMI',

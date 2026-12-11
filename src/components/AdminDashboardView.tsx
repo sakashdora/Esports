@@ -82,7 +82,7 @@ function ProtectedProofImage({ url, token, zoom }: { url: string; token: string;
   return <img src={source} alt="Uploaded UPI Payment Proof" decoding="async" className={zoom ? 'mx-auto max-h-[600px] w-full rounded object-contain' : 'mx-auto max-h-60 rounded object-contain'} />;
 }
 
-import { FREE_FIRE_EVENT_SLUG, type CampusEvent } from '../lib/defaultEvents';
+import { hasRegistrationCapacityLimit, type CampusEvent } from '../lib/defaultEvents';
 import { adminRequest } from '../lib/adminRequest';
 import { readAdminLoginResponse } from '../lib/adminLogin';
 import { filterAdminRegistrations } from '../lib/adminFilters';
@@ -176,9 +176,9 @@ export function AdminDashboardView({ onEventsUpdated, onNavigate }: AdminDashboa
   const [bundles, setBundles] = useState<AdminBundle[]>([]);
   const [loading, setLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
-  const [savingRegistrationMode, setSavingRegistrationMode] = useState(false);
-  const freeFire = events.find((event) => event.slug === FREE_FIRE_EVENT_SLUG);
-  const showRegistrationControls = Boolean(freeFire) && (tab === 'queue' || tab === 'events');
+  const [savingRegistrationFor, setSavingRegistrationFor] = useState<string | null>(null);
+  const capacityLimitedEvents = events.filter((event) => hasRegistrationCapacityLimit(event.slug));
+  const showRegistrationControls = capacityLimitedEvents.length > 0 && (tab === 'queue' || tab === 'events');
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -265,21 +265,24 @@ export function AdminDashboardView({ onEventsUpdated, onNavigate }: AdminDashboa
   }, [token]);
 
   useEffect(() => {
-    if (!token || !showRegistrationControls || savingRegistrationMode) return;
+    if (!token || !showRegistrationControls || savingRegistrationFor) return;
     const controller = new AbortController();
     const refreshAvailability = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const response = await fetch(`/api/events/${FREE_FIRE_EVENT_SLUG}`, {
+        const response = await fetch('/api/events', {
           cache: 'no-store',
           signal: controller.signal,
         });
         if (!response.ok) return;
-        const { event } = await response.json() as { event: CampusEvent };
+        const { events: updated } = await response.json() as { events: CampusEvent[] };
         if (controller.signal.aborted) return;
-        setEvents((current) => current.map((item) => item.id === event.id
-          ? { ...item, isOpen: event.isOpen, registrationFull: event.registrationFull }
-          : item));
+        const capacityStatuses = new Map(updated.filter((event) => hasRegistrationCapacityLimit(event.slug))
+          .map((event) => [event.id, event]));
+        setEvents((current) => current.map((item) => {
+          const event = capacityStatuses.get(item.id);
+          return event ? { ...item, isOpen: event.isOpen, registrationFull: event.registrationFull, maxTeams: event.maxTeams } : item;
+        }));
       } catch {
         // Keep the last known registration status until the next check.
       }
@@ -291,7 +294,7 @@ export function AdminDashboardView({ onEventsUpdated, onNavigate }: AdminDashboa
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshAvailability);
     };
-  }, [token, showRegistrationControls, savingRegistrationMode]);
+  }, [token, showRegistrationControls, savingRegistrationFor]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -614,13 +617,13 @@ export function AdminDashboardView({ onEventsUpdated, onNavigate }: AdminDashboa
     }
   }
 
-  async function changeFreeFireRegistrationMode() {
-    if (!freeFire || savingRegistrationMode) return;
-    setSavingRegistrationMode(true);
+  async function changeRegistrationMode(event: CampusEvent) {
+    if (savingRegistrationFor) return;
+    setSavingRegistrationFor(event.id);
     try {
-      await handleEventFieldUpdate(freeFire.id, { isOpen: !freeFire.isOpen });
+      await handleEventFieldUpdate(event.id, { isOpen: !event.isOpen });
     } finally {
-      setSavingRegistrationMode(false);
+      setSavingRegistrationFor(null);
     }
   }
 
@@ -844,28 +847,32 @@ export function AdminDashboardView({ onEventsUpdated, onNavigate }: AdminDashboa
           </div>
         </div>
 
-        {freeFire && showRegistrationControls && (
-          <section aria-labelledby="free-fire-registration-title" className="no-print mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
-            <div>
-              <h2 id="free-fire-registration-title" className="text-sm font-semibold text-slate-900">Free Fire registration</h2>
-              <p role="status" className="mt-1 text-sm text-slate-700">
-                {!freeFire.isOpen ? 'Closed manually' : freeFire.registrationFull ? 'Closed automatically · All slots full' : 'Open · Automatic mode'}
-              </p>
-              <p className="mt-1 text-xs text-slate-600">
-                {!freeFire.isOpen
-                  ? 'Enable automatic registration to accept teams when slots are available.'
-                  : `Automatic mode closes registration at ${freeFire.maxTeams} active squads and reopens when a slot becomes available.`}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={savingRegistrationMode}
-              onClick={() => void changeFreeFireRegistrationMode()}
-              className={`min-h-11 rounded-md px-4 text-sm font-semibold text-white disabled:opacity-50 ${freeFire.isOpen ? 'bg-red-700 hover:bg-red-800' : 'bg-[#233D8B] hover:bg-[#1a2f6e]'}`}
-            >
-              {savingRegistrationMode ? 'Saving…' : freeFire.isOpen ? 'Close registration' : 'Enable automatic registration'}
-            </button>
-          </section>
+        {showRegistrationControls && (
+          <div className="no-print mt-4 grid gap-3 lg:grid-cols-2">
+            {capacityLimitedEvents.map((event) => (
+              <section key={event.id} aria-labelledby={`${event.slug}-registration-title`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
+                <div>
+                  <h2 id={`${event.slug}-registration-title`} className="text-sm font-semibold text-slate-900">{event.gameTitle} registration</h2>
+                  <p role="status" className="mt-1 text-sm text-slate-700">
+                    {!event.isOpen ? 'Closed manually' : event.registrationFull ? 'Closed automatically · All slots full' : 'Open · Automatic mode'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {!event.isOpen
+                      ? 'Enable automatic registration to accept teams when slots are available.'
+                      : `Automatic mode closes registration at ${event.maxTeams} active squads and reopens when a slot becomes available.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(savingRegistrationFor)}
+                  onClick={() => void changeRegistrationMode(event)}
+                  className={`min-h-11 rounded-md px-4 text-sm font-semibold text-white disabled:opacity-50 ${event.isOpen ? 'bg-red-700 hover:bg-red-800' : 'bg-[#233D8B] hover:bg-[#1a2f6e]'}`}
+                >
+                  {savingRegistrationFor === event.id ? 'Saving…' : event.isOpen ? 'Close registration' : 'Enable automatic registration'}
+                </button>
+              </section>
+            ))}
+          </div>
         )}
 
         {!smtpConfigured && (
@@ -1520,7 +1527,7 @@ export function AdminDashboardView({ onEventsUpdated, onNavigate }: AdminDashboa
                       <div className="text-xs font-semibold text-[#233D8B]">{evt.gameTitle}</div>
                       <h3 className="text-base font-bold text-slate-900">{evt.title}</h3>
                     </div>
-                    {evt.slug === FREE_FIRE_EVENT_SLUG ? (
+                    {hasRegistrationCapacityLimit(evt.slug) ? (
                       <span className="rounded bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
                         {!evt.isOpen || evt.registrationFull ? 'Closed' : 'Open'}
                       </span>

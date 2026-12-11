@@ -29,9 +29,9 @@ Configure a unique `ADMIN_DEMO_PASSCODE` for local administration; there is no f
 
 Configure official UPI details, SMTP delivery, and Supabase before launch. Local JSON persistence is for development/single-process use, not concurrent or serverless production writes. Supabase registration currently uses multiple writes and needs transaction/concurrency hardening before heavy traffic. Live payment settlement, SMTP delivery and database policies require deployment-specific testing.
 
-Apply [supabase/free-fire-capacity.sql](supabase/free-fire-capacity.sql) after the base schema and before deploying the Free Fire capacity fix. The trigger ensures concurrent submissions cannot claim the same last spot. Free Fire counts all registrations except rejected entries against the configured squad limit.
+Apply [supabase/esports-capacity.sql](supabase/esports-capacity.sql) after the base schema and before deploying. It replaces the earlier Free Fire-only trigger and ensures concurrent BGMI and Free Fire submissions cannot claim the same last spot. Both tournaments count all registrations except rejected entries against their configured squad limit.
 
-On the admin desk, select **Close registration** in **Free Fire registration** to stop entries immediately. Choose **Enable automatic registration** to accept entries when space is available and close at the squad limit.
+On the admin desk, select **Close registration** in the **BGMI registration** or **Free Fire registration** panel to stop entries immediately. Choose **Enable automatic registration** to accept entries when space is available and close at the squad limit.
 
 ## Status lookup and response latency (21 November 2026)
 

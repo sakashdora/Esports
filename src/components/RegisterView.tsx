@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Plus, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PaymentQrPanel } from './PaymentQrPanel';
-import { FREE_FIRE_EVENT_SLUG, type CampusEvent } from '../lib/defaultEvents';
+import { hasRegistrationCapacityLimit, type CampusEvent } from '../lib/defaultEvents';
 import { compressScreenshot } from '../lib/imageCompression';
 import { getEventBannerUrl } from '../lib/eventArtwork';
 import { DigitHint } from './DigitHint';
@@ -213,7 +213,7 @@ export function RegisterView({
   }, [event, feeSummary.totalFee, teamName]);
 
   const paymentReady = Boolean(event?.qrImageUrl || event?.upiVpa);
-  const hasHardCapacity = event.slug === FREE_FIRE_EVENT_SLUG;
+  const hasHardCapacity = hasRegistrationCapacityLimit(event.slug);
   const registrationFull = Boolean(event.registrationFull);
   const phoneState = phoneStatus(iglPhone);
   const utrState = utrStatus(utrNumber);
@@ -255,7 +255,7 @@ export function RegisterView({
     setFieldErrors({}); setSubmitError('');
   }
 
-  // Check Free Fire availability before showing payment instructions, including restored drafts.
+  // Check availability before showing payment instructions, including restored drafts.
   // Keep checking while the payment step is open or waiting for payment details.
   useEffect(() => {
     if (step !== 3 || (!hasHardCapacity && paymentReady)) return;
@@ -429,7 +429,7 @@ export function RegisterView({
           <section className="registration-panel">
             <h1 className="font-display text-2xl font-bold">{eventLabel(event)}</h1>
             <p className="mt-2 text-neutral-300">
-              {registrationFull ? 'All Free Fire squad slots are full. Registration is closed.' : 'Registrations for this event are currently closed.'}
+              {registrationFull ? `All ${event.gameTitle} squad slots are full. Registration is closed.` : 'Registrations for this event are currently closed.'}
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <button type="button" className="arena-button primary" onClick={() => onNavigate({ page: 'home' })}>View tournaments</button>
@@ -789,7 +789,7 @@ export function RegisterView({
               <section className="registration-panel">
                 <h2 ref={stepHeading} tabIndex={-1}>Payment</h2>
                 <p role="status" className="mt-2 text-sm text-neutral-300">
-                  {availability === 'checking' ? 'Checking Free Fire squad availability…' : 'Unable to check Free Fire squad availability. Trying again shortly.'}
+                  {availability === 'checking' ? 'Checking squad availability…' : 'Unable to check squad availability. Trying again shortly.'}
                 </p>
               </section>
             )}
