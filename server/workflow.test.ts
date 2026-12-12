@@ -9,7 +9,7 @@ test('local registration, review, reupload, privacy and admin authorization', as
   // Use a separate child process with an isolated cwd: never touch actual registrations.
   const { spawnSync } = await import('node:child_process');
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'efest-workflow-'));
-  const result = spawnSync(process.execPath, ['--import', pathToFileURL(path.resolve('node_modules/tsx/dist/loader.mjs')).href, '--input-type=module', '-e', `
+  const script = `
     import assert from 'node:assert/strict';
     const { createRegistrationWithProof, trackRegistration, decideRegistrationPayment, resubmitPaymentProof, updateEventConfig, listPublicEvents, issueLocalAdminToken, verifyAdminToken } = await import(${JSON.stringify(new URL('./store.ts', import.meta.url).href)});
     const { createApiApp } = await import(${JSON.stringify(new URL('./app.ts', import.meta.url).href)});
@@ -86,7 +86,7 @@ test('local registration, review, reupload, privacy and admin authorization', as
       assert.equal((await post('/api/admin/volunteers',volunteerBody,adminHeaders)).status,409);
       const volunteers = await fetch(base+'/api/admin/volunteers',{headers:adminHeaders});
       assert.deepEqual(await volunteers.json(),{volunteers:[{loginId:'front-desk'}]});
-      const volunteerSignIn = (password) => post('/api/admin/login',{email:'FRONT-DESK',password});
+      const volunteerSignIn = (password,email = 'FRONT-DESK') => post('/api/admin/login',{email,password});
       assert.equal((await volunteerSignIn('wrong-password')).status,401);
       const volunteerLogin = await volunteerSignIn(volunteerPassword);
       assert.equal(volunteerLogin.status,200);
@@ -96,6 +96,7 @@ test('local registration, review, reupload, privacy and admin authorization', as
       for (const route of ['/api/admin/overview','/api/admin/volunteers','/api/admin/proof-image/'+bundle.proofs[0].id]) {
         assert.equal((await fetch(base+route,{headers:volunteerHeaders})).status,401);
       }
+      assert.equal((await post('/api/admin/volunteers',volunteerBody,volunteerHeaders)).status,401);
       const passRequest = (phone) => post('/api/registrations/check-in-pass',{teamCode:bundle.registration.teamCode,iglPhone:phone});
       assert.equal((await passRequest(undefined)).status,404);
       assert.equal((await passRequest('9876543211')).status,404);
@@ -134,6 +135,27 @@ test('local registration, review, reupload, privacy and admin authorization', as
         assert.equal(attendance.status,200);
         assert.deepEqual(await attendance.json(),{entries:[{...mark,fullName:members[0].fullName,teamName:input.teamName,teamCode:bundle.registration.teamCode}],hasMore:false});
       }
+      const accountUrl = '/api/admin/volunteers/front-desk';
+      const newId = {loginId:'Gate-Two'};
+      assert.equal((await post(accountUrl,newId,volunteerHeaders,'PATCH')).status,401);
+      const otherAccount = await post('/api/admin/volunteers',{loginId:newId.loginId,password:'separate-test-password'},adminHeaders);
+      assert.equal(otherAccount.status,201);
+      assert.equal((await post(accountUrl,newId,adminHeaders,'PATCH')).status,409);
+      const renamedUrl = '/api/admin/volunteers/gate-two';
+      assert.equal((await fetch(base+renamedUrl,{method:'DELETE',headers:adminHeaders})).status,200);
+      const renamed = await post(accountUrl,newId,adminHeaders,'PATCH');
+      assert.equal(renamed.status,200);
+      assert.deepEqual(await renamed.json(),{loginId:'gate-two'});
+      assert.equal((await volunteerSignIn(volunteerPassword)).status,401);
+      const renamedLogin = await volunteerSignIn(volunteerPassword,'GATE-TWO');
+      assert.equal(renamedLogin.status,200);
+      const renamedHeaders = {...jsonHeaders,Authorization:'Bearer '+(await renamedLogin.json()).token};
+      const attendanceAfterRename = await fetch(base+'/api/check-in/attendance',{headers:renamedHeaders});
+      assert.equal(attendanceAfterRename.status,200);
+      assert.equal((await attendanceAfterRename.json()).entries[0].checkedInBy,'front-desk');
+      assert.equal((await post(renamedUrl,{loginId:'front-desk'},adminHeaders,'PATCH')).status,200);
+      assert.equal((await fetch(base+'/api/check-in/attendance',{headers:volunteerHeaders})).status,401);
+      assert.equal((await fetch(base+'/api/check-in/attendance',{headers:renamedHeaders})).status,401);
       const resetUrl = '/api/admin/volunteers/front-desk/password';
       const reset = {password:'new-test-volunteer-pass'};
       assert.equal((await post(resetUrl,reset,volunteerHeaders,'PATCH')).status,401);
@@ -423,7 +445,12 @@ test('local registration, review, reupload, privacy and admin authorization', as
         assert.equal(automaticallyClosed.registrationFull,true);
       }
     } finally { server.close(); }
-  `], { cwd: fixture, encoding: 'utf8', env: { ...process.env, SUPABASE_URL: '', SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '', VERCEL: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '' } });
+  `;
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(path.resolve('node_modules/tsx/dist/loader.mjs')).href, '--input-type=module', '-'], {
+    cwd: fixture, encoding: 'utf8', input: script,
+    env: { ...process.env, SUPABASE_URL: '', SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '', VERCEL: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '' },
+  });
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr + result.stdout);
   // Only the generated, verified test directory may be removed.
   assert.equal(path.dirname(fixture), os.tmpdir());

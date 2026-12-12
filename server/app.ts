@@ -6,7 +6,7 @@ import 'dotenv/config';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { createCheckInQr, isSmtpConfigured, resolveAppUrl, sendTeamConfirmationEmail } from './email.js';
-import { mountCheckInRoutes, signInVolunteer } from './checkIn.js';
+import { isCheckInSetupError, mountCheckInRoutes, signInVolunteer } from './checkIn.js';
 import {
   createExtensibleEvent,
   createRegistrationWithProof,
@@ -349,6 +349,9 @@ export function createApiApp(): Express {
         role: 'admin',
       });
     } catch (err) {
+      if (isCheckInSetupError(err)) {
+        return res.status(503).json({ error: 'Volunteer sign-in is unavailable. Ask the event administrator to finish check-in setup.' });
+      }
       const message = 'Login failed.';
       return res.status(500).json({ error: message });
     }

@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 export const deskButton = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-sm font-semibold transition-colors disabled:opacity-50 sm:gap-2 sm:px-3.5 [&>svg]:shrink-0';
 export const deskPrimary = `${deskButton} bg-[#233D8B] text-white hover:bg-[#192e70]`;
 export const deskSecondary = `${deskButton} border border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
-export const deskInput = 'min-h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-[#233D8B] focus:outline-none focus:ring-1 focus:ring-[#233D8B]';
+export const deskInput = 'min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-500 focus:border-[#233D8B] focus:outline-none focus:ring-1 focus:ring-[#233D8B] sm:text-sm';
 
 function frame(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number) {
   const scale = Math.min(1, 1600 / Math.max(width, height));
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
+  const scaledWidth = Math.max(1, Math.round(width * scale));
+  const scaledHeight = Math.max(1, Math.round(height * scale));
+  if (canvas.width !== scaledWidth) canvas.width = scaledWidth;
+  if (canvas.height !== scaledHeight) canvas.height = scaledHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
@@ -37,7 +39,10 @@ export function CheckInScanner({ busy, onRead }: { busy: boolean; onRead: (value
         if (!navigator.mediaDevices?.getUserMedia) throw new Error();
         const { default: decode } = await import('jsqr');
         if (stopped) return;
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
         if (stopped) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -89,18 +94,25 @@ export function CheckInScanner({ busy, onRead }: { busy: boolean; onRead: (value
       return;
     }
     setReadingImage(true);
-    let bitmap: ImageBitmap | undefined;
+    let imageUrl: string | undefined;
     try {
       const { default: decode } = await import('jsqr');
-      bitmap = await createImageBitmap(file);
-      const pixels = frame(document.createElement('canvas'), bitmap, bitmap.width, bitmap.height);
+      const url = URL.createObjectURL(file);
+      imageUrl = url;
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const photo = new Image();
+        photo.onload = () => resolve(photo);
+        photo.onerror = () => reject(new Error('Unable to open the QR image.'));
+        photo.src = url;
+      });
+      const pixels = frame(document.createElement('canvas'), image, image.naturalWidth, image.naturalHeight);
       const result = pixels && decode(pixels.data, pixels.width, pixels.height);
       if (!result?.data) throw new Error();
       onRead(result.data);
     } catch {
       setError('No QR code found. Try the original pass image or enter the Team ID.');
     } finally {
-      bitmap?.close();
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
       setReadingImage(false);
     }
   }
@@ -122,7 +134,7 @@ export function CheckInScanner({ busy, onRead }: { busy: boolean; onRead: (value
           </div>
         )}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
+      <div className="mt-3 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
         <button type="button" className={deskPrimary} disabled={unavailable} onClick={() => { setError(''); setCamera(!camera); }}>
           <Camera className="h-4 w-4" aria-hidden="true" /> {camera ? 'Stop camera' : 'Start camera'}
         </button>

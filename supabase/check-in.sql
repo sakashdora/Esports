@@ -1,8 +1,12 @@
 -- Apply to an existing project after the base schema. Safe to rerun.
+begin;
+
 create table if not exists public.check_in_volunteers (
   login_id text primary key check (login_id ~ '^[a-z0-9][a-z0-9._-]{2,31}$'),
   password_hash text not null
 );
+
+alter table public.check_in_volunteers add column if not exists session_version uuid;
 
 create table if not exists public.check_in_attendance (
   member_id uuid primary key references public.team_members(id) on delete cascade,
@@ -43,3 +47,6 @@ $$;
 
 revoke execute on function public.mark_check_in_present(text, uuid, text) from public, anon, authenticated;
 grant execute on function public.mark_check_in_present(text, uuid, text) to service_role;
+
+notify pgrst, 'reload schema';
+commit;

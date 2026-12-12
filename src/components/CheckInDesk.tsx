@@ -1,4 +1,4 @@
-import { CalendarDays, Check, MapPin, RefreshCw, Users } from 'lucide-react';
+import { CalendarDays, Check, MapPin, RefreshCw, ScanLine, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminRequest } from '../lib/adminRequest';
 import type { AttendanceEntry, AttendanceMark, CheckInSquad } from '../lib/checkIn';
@@ -20,6 +20,7 @@ export function CheckInDesk({ token, onSessionExpired }: CheckInDeskProps) {
   const [squad, setSquad] = useState<CheckInSquad | null>(null);
   const [busy, setBusy] = useState('');
   const operation = useRef(false);
+  const scannerRef = useRef<HTMLDivElement>(null);
   const rosterRef = useRef<HTMLElement>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -29,6 +30,12 @@ export function CheckInDesk({ token, onSessionExpired }: CheckInDeskProps) {
   const [revision, setRevision] = useState(0);
   const [attendanceLoading, setAttendanceLoading] = useState(true);
   const [attendanceError, setAttendanceError] = useState('');
+  const teamCode = squad?.teamCode;
+
+  useEffect(() => {
+    if (!teamCode || !window.matchMedia('(max-width: 1023px)').matches) return;
+    rosterRef.current?.scrollIntoView({ block: 'start' });
+  }, [teamCode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,10 +70,6 @@ export function CheckInDesk({ token, onSessionExpired }: CheckInDeskProps) {
       }, onSessionExpired);
       const result: { squad: CheckInSquad } = await response.json();
       setSquad(result.squad);
-      // On phones the roster is below the scanner: bring it into view.
-      if (window.matchMedia('(max-width: 1023px)').matches) {
-        requestAnimationFrame(() => rosterRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-      }
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to look up this pass.');
     } finally {
@@ -101,7 +104,9 @@ export function CheckInDesk({ token, onSessionExpired }: CheckInDeskProps) {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(285px,360px)_minmax(0,1fr)]">
-        <CheckInScanner busy={Boolean(busy)} onRead={lookup} />
+        <div ref={scannerRef} tabIndex={-1} className="min-w-0 scroll-mt-20">
+          <CheckInScanner busy={Boolean(busy)} onRead={lookup} />
+        </div>
         <section ref={rosterRef} aria-labelledby="squad-title" className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 p-4 wrap-anywhere sm:p-5">
             <div className="min-w-0">
@@ -109,7 +114,17 @@ export function CheckInDesk({ token, onSessionExpired }: CheckInDeskProps) {
               <h2 id="squad-title" className="break-words text-xl font-bold text-slate-950">{squad?.teamName || 'Team roster'}</h2>
               {squad && <p className="mt-1 text-sm text-slate-600">{squad.eventTitle} · {squad.seat}</p>}
             </div>
-            {squad && <p className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-800">{squad.players.filter((player) => player.attendance).length} / {squad.players.length} present</p>}
+            {squad && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-800">{squad.players.filter((player) => player.attendance).length} / {squad.players.length} present</p>
+                <button type="button" disabled={Boolean(busy)} className={deskSecondary} onClick={() => {
+                  scannerRef.current?.scrollIntoView({ block: 'start' });
+                  scannerRef.current?.focus({ preventScroll: true });
+                }}>
+                  <ScanLine className="h-4 w-4" aria-hidden="true" /> Scan next team
+                </button>
+              </div>
+            )}
           </div>
           {error && <p role="alert" className="mx-4 mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800 sm:mx-5">{error}</p>}
           {notice && <p role="status" className="mx-4 mt-4 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800 sm:mx-5">{notice}</p>}

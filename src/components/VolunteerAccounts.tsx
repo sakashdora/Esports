@@ -1,4 +1,4 @@
-import { KeyRound, Trash2, UserPlus } from 'lucide-react';
+import { Pencil, Trash2, UserPlus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { adminRequest } from '../lib/adminRequest';
 import type { VolunteerAccount } from '../lib/checkIn';
@@ -11,13 +11,17 @@ export function VolunteerAccounts({ token, onSessionExpired }: { token: string; 
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [editing, setEditing] = useState('');
+  const [newLoginId, setNewLoginId] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setLoadError('');
     void (async () => {
       try {
         const response = await adminRequest('/api/admin/volunteers', token, { signal: controller.signal }, onSessionExpired);
@@ -30,7 +34,7 @@ export function VolunteerAccounts({ token, onSessionExpired }: { token: string; 
       }
     })();
     return () => controller.abort();
-  }, [token, onSessionExpired]);
+  }, [token, onSessionExpired, loadAttempt]);
 
   async function save(event: React.FormEvent, updating: boolean) {
     event.preventDefault();
@@ -38,17 +42,23 @@ export function VolunteerAccounts({ token, onSessionExpired }: { token: string; 
     setNotice('');
     setBusy(true);
     try {
-      const url = updating ? `/api/admin/volunteers/${encodeURIComponent(editing)}/password` : '/api/admin/volunteers';
+      const url = updating ? `/api/admin/volunteers/${encodeURIComponent(editing)}` : '/api/admin/volunteers';
+      const credentials = updating
+        ? { loginId: newLoginId, password: newPassword || undefined }
+        : { loginId, password };
       const response = await adminRequest(url, token, {
         method: updating ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updating ? { password: newPassword } : { loginId, password }),
+        body: JSON.stringify(credentials),
       }, onSessionExpired);
       const account: VolunteerAccount = await response.json();
       if (updating) {
+        setVolunteers((current) => current.map((item) => item.loginId === editing ? account : item)
+          .sort((a, b) => a.loginId.localeCompare(b.loginId)));
         setEditing('');
+        setNewLoginId('');
         setNewPassword('');
-        setNotice(`Password updated for ${account.loginId}. They’ll need to sign in again.`);
+        setNotice(`Volunteer account ${account.loginId} updated. They’ll need to sign in again.`);
       } else {
         setVolunteers((current) => [...current, account].sort((a, b) => a.loginId.localeCompare(b.loginId)));
         setLoginId('');
@@ -81,6 +91,7 @@ export function VolunteerAccounts({ token, onSessionExpired }: { token: string; 
 
   function edit(next: string) {
     setEditing(next);
+    setNewLoginId(next);
     setNewPassword('');
     setNotice('');
     setError('');
@@ -105,7 +116,12 @@ export function VolunteerAccounts({ token, onSessionExpired }: { token: string; 
         </form>
         <div className="min-w-0">
           <h3 className="font-semibold text-slate-950">Existing volunteers</h3>
-          {loadError ? <p role="alert" className="mt-2 text-sm text-red-800">{loadError}</p> : loading ? (
+          {loadError ? (
+            <div className="mt-2 space-y-2">
+              <p role="alert" className="text-sm text-red-800">{loadError}</p>
+              <button type="button" className={deskSecondary} onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading accounts</button>
+            </div>
+          ) : loading ? (
             <p role="status" className="mt-2 text-sm text-slate-600">Loading accounts…</p>
           ) : volunteers.length ? (
             <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200">
@@ -115,17 +131,19 @@ export function VolunteerAccounts({ token, onSessionExpired }: { token: string; 
                     <span className="break-all font-mono text-sm font-semibold text-slate-900">{loginId}</span>
                     {editing !== loginId && (
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" className={deskSecondary} disabled={busy} onClick={() => edit(loginId)} aria-label={`Change password for ${loginId}`}><KeyRound className="h-4 w-4" aria-hidden="true" /> Change password</button>
+                        <button type="button" className={deskSecondary} disabled={busy} onClick={() => edit(loginId)} aria-label={`Edit volunteer ${loginId}`}><Pencil className="h-4 w-4" aria-hidden="true" /> Edit ID or password</button>
                         <button type="button" className={`${deskButton} border border-red-200 bg-white text-red-700 hover:bg-red-50`} disabled={busy} onClick={() => void remove(loginId)} aria-label={`Remove volunteer ${loginId}`}><Trash2 className="h-4 w-4" aria-hidden="true" /> Remove</button>
                       </div>
                     )}
                   </div>
                   {editing === loginId && (
                     <form className="mt-2 space-y-2" onSubmit={(event) => void save(event, true)}>
-                      <label htmlFor="reset-volunteer-password" className="text-sm font-medium text-slate-800">New password</label>
-                      <input id="reset-volunteer-password" type="password" className={deskInput} value={newPassword} minLength={8} maxLength={128} autoComplete="new-password" onChange={(event) => setNewPassword(event.target.value)} required autoFocus />
+                      <label htmlFor="edit-volunteer-id" className="block text-sm font-medium text-slate-800">Volunteer ID</label>
+                      <input id="edit-volunteer-id" className={deskInput} value={newLoginId} minLength={3} maxLength={32} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(event) => setNewLoginId(event.target.value)} required autoFocus />
+                      <label htmlFor="reset-volunteer-password" className="block text-sm font-medium text-slate-800">New password (optional)</label>
+                      <input id="reset-volunteer-password" type="password" className={deskInput} value={newPassword} minLength={8} maxLength={128} autoComplete="new-password" onChange={(event) => setNewPassword(event.target.value)} />
                       <div className="flex flex-wrap gap-2">
-                        <button type="submit" className={deskPrimary} disabled={busy}>Update password</button>
+                        <button type="submit" className={deskPrimary} disabled={busy || (newLoginId.trim().toLowerCase() === loginId && !newPassword)}>Save changes</button>
                         <button type="button" className={deskSecondary} disabled={busy} onClick={() => edit('')}>Cancel</button>
                       </div>
                     </form>

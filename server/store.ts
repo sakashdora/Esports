@@ -2135,14 +2135,15 @@ export async function deleteRegistrations(ids: unknown): Promise<{ deleted: numb
 
 interface VolunteerCredentials extends VolunteerAccount {
   passwordHash: string;
+  sessionVersion?: string | null;
 }
 
 export async function getVolunteerCredentials(loginId: string): Promise<VolunteerCredentials | null> {
   const sb = getSupabaseServiceClient();
   if (!sb) return readLocalStore().volunteers?.find((volunteer) => volunteer.loginId === loginId) ?? null;
-  const { data, error } = await sb.from('check_in_volunteers').select('login_id,password_hash').eq('login_id', loginId).maybeSingle();
+  const { data, error } = await sb.from('check_in_volunteers').select('login_id,password_hash,session_version').eq('login_id', loginId).maybeSingle();
   if (error) throw error;
-  return data ? { loginId: data.login_id, passwordHash: data.password_hash } : null;
+  return data ? { loginId: data.login_id, passwordHash: data.password_hash, sessionVersion: data.session_version } : null;
 }
 
 export async function listVolunteers(): Promise<VolunteerAccount[]> {
@@ -2153,26 +2154,51 @@ export async function listVolunteers(): Promise<VolunteerAccount[]> {
   return data.map((row) => ({ loginId: row.login_id }));
 }
 
-export async function saveVolunteer(credentials: VolunteerCredentials, resetPassword: boolean): Promise<'saved' | 'missing' | 'duplicate'> {
+export async function createVolunteer(credentials: VolunteerCredentials): Promise<'saved' | 'duplicate'> {
   const { loginId, passwordHash } = credentials;
   const sb = getSupabaseServiceClient();
   if (!sb) {
     const store = readLocalStore();
     const volunteers = store.volunteers ??= [];
-    const index = volunteers.findIndex((volunteer) => volunteer.loginId === loginId);
-    if (resetPassword && index < 0) return 'missing';
-    if (!resetPassword && index >= 0) return 'duplicate';
-    if (resetPassword) volunteers[index] = credentials;
-    else volunteers.push(credentials);
+    if (volunteers.some((volunteer) => volunteer.loginId === loginId)) return 'duplicate';
+    volunteers.push(credentials);
     writeLocalStore(store);
     return 'saved';
   }
-  const table = sb.from('check_in_volunteers');
-  const query = resetPassword
-    ? table.update({ password_hash: passwordHash }).eq('login_id', loginId)
-    : table.insert({ login_id: loginId, password_hash: passwordHash });
-  const { data, error } = await query.select('login_id').maybeSingle();
-  if (!resetPassword && error?.code === '23505') return 'duplicate';
+  const { error } = await sb.from('check_in_volunteers').insert({ login_id: loginId, password_hash: passwordHash });
+  if (error?.code === '23505') return 'duplicate';
+  if (error) throw error;
+  return 'saved';
+}
+
+export async function updateVolunteer(
+  currentId: string,
+  { loginId, passwordHash }: { loginId: string; passwordHash?: string },
+): Promise<'saved' | 'missing' | 'duplicate'> {
+  // Retire sessions issued for the old ID, even if the ID is restored later.
+  const sessionVersion = loginId !== currentId ? crypto.randomUUID() : undefined;
+  const sb = getSupabaseServiceClient();
+  if (!sb) {
+    const store = readLocalStore();
+    const volunteers = store.volunteers ?? [];
+    const volunteer = volunteers.find((item) => item.loginId === currentId);
+    if (!volunteer) return 'missing';
+    if (loginId !== currentId && volunteers.some((item) => item.loginId === loginId)) return 'duplicate';
+    volunteer.loginId = loginId;
+    if (passwordHash !== undefined) volunteer.passwordHash = passwordHash;
+    if (sessionVersion) volunteer.sessionVersion = sessionVersion;
+    writeLocalStore(store);
+    return 'saved';
+  }
+  const patch: Record<string, string> = {};
+  if (sessionVersion) {
+    patch.login_id = loginId;
+    patch.session_version = sessionVersion;
+  }
+  if (passwordHash !== undefined) patch.password_hash = passwordHash;
+  const { data, error } = await sb.from('check_in_volunteers').update(patch)
+    .eq('login_id', currentId).select('login_id').maybeSingle();
+  if (error?.code === '23505') return 'duplicate';
   if (error) throw error;
   return data ? 'saved' : 'missing';
 }
